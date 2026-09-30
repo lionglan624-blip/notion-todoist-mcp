@@ -20,17 +20,16 @@ TODOIST_CONFIG = '{"inbox_project_id":"6g8v9q87rGcggMM6"}'
 # only if the legacy DB rows have been retitled. The 腹囲 / 下腹囲 pair is
 # intentionally NOT aliased — they are physically different measurements.
 #
-# 睡眠→睦眠 (typo-defense): the canonical select options were created with a
-# typo (睦眠 instead of 睡眠) and hold all the existing sleep data. These
-# aliases route the *correct* spelling onto the existing (typo) options so
-# writing 睡眠 no longer forks a duplicate select. Canonical stays the typo
-# until the option is renamed in Notion (rows auto-migrate on rename); flip
-# the alias direction to 睦眠→睡眠 if/when that happens.
+# 睦眠→睡眠 (typo cleanup): the sleep select options were originally created
+# with a typo (睦眠 instead of 睡眠). Canonical is now the correct spelling
+# 睡眠; these aliases catch any caller still passing the typo so it doesn't
+# fork a duplicate select. Rename the Notion select options 睦→睡 (rows
+# auto-migrate on rename) so existing data lines up with the canonical name.
 #
 # HR/安静時心拍数/心拍 → RHR consolidates resting-heart-rate synonyms onto the
 # RHR option. 脈拍 is intentionally NOT aliased — it's a distinct point-in-time
 # pulse measurement, not a resting-HR average (cf. 腹囲 / 下腹囲).
-METRIC_ALIASES = '{"γGT":"γGTP","Cr":"クレアチニン","平均睡眠時間":"平均睦眠時間","レム睡眠平均":"レム睦眠平均","コア睡眠平均":"コア睦眠平均","深い睡眠平均":"深い睦眠平均","HR":"RHR","安静時心拍数":"RHR","心拍":"RHR"}'
+METRIC_ALIASES = '{"γGT":"γGTP","Cr":"クレアチニン","平均睦眠時間":"平均睡眠時間","レム睦眠平均":"レム睡眠平均","コア睦眠平均":"コア睡眠平均","深い睦眠平均":"深い睡眠平均","HR":"RHR","安静時心拍数":"RHR","心拍":"RHR"}'
 
 # 指標 reference ranges: { "<canonical_name>": [low, high], ... }. Either
 # bound may be null for one-sided ranges (e.g. LDL has only an upper bound).
