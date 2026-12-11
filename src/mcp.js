@@ -259,7 +259,9 @@ const TOOL_HANDLERS = {
     if (titleKey) delete compact[titleKey];
     const md = [
       `# ${title || "(untitled)"}`,
-      ...propsToLines(compact).map(l => `- ${l}`),
+      // Indent continuation lines so a multi-line value (e.g. 内容) stays
+      // inside its bullet instead of breaking out of the list.
+      ...propsToLines(compact).map(l => `- ${l.replace(/\r?\n/g, "\n  ")}`),
       "",
       "---",
       "",
