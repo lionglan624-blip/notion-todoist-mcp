@@ -447,12 +447,13 @@ export const TOOLS = [
   // ── Notion: lower-frequency ───────────────
   {
     name: "n_get_page",
-    description: "Get a Notion page by ID (all properties). format:\"markdown\" reads properties + body (first 100 blocks) in ONE call as Markdown — prefer it over n_get_page + n_get_blocks when you need the whole page.",
+    description: "Get a Notion page by ID. Default returns properties as compact name → value. format:\"markdown\" (or include_body:true) reads properties + body (first 100 blocks) in ONE call as Markdown — prefer it over n_get_page + n_get_blocks when you need the whole page. format:\"json\" returns raw Notion property objects.",
     inputSchema: {
       type: "object",
       properties: {
         page_id: { type: "string" },
-        format: { type: "string", enum: ["json", "markdown"], description: "json (default): raw properties. markdown: title, compact properties and body as one Markdown string." },
+        format: { type: "string", enum: ["compact", "markdown", "json"], description: "compact (default): property name → value. markdown: title, properties and body as one Markdown string. json: raw Notion property objects." },
+        include_body: { type: "boolean", description: "Shorthand for format:\"markdown\"." },
       },
       required: ["page_id"],
     },

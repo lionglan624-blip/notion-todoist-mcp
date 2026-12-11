@@ -241,8 +241,15 @@ const TOOL_HANDLERS = {
   n_get_page: async (args, { nt }) => {
     const id = normalizeId(args.page_id);
     const p = await notionReq(nt, "GET", `/pages/${id}`);
-    if (args.format !== "markdown") {
+    // include_body is the name callers naturally guess — treat it as markdown.
+    const format = args.include_body ? "markdown" : (args.format ?? "compact");
+    if (format === "json") {
       return { id: p.id, url: p.url, created_time: p.created_time, last_edited_time: p.last_edited_time, properties: p.properties };
+    }
+    if (format !== "markdown") {
+      // Raw property JSON repeats every string as text.content + plain_text
+      // plus annotations; compact is name → value only.
+      return { id: p.id, url: p.url, last_edited_time: p.last_edited_time, properties: compactProps(p.properties) };
     }
     // One-shot read: compact properties + first 100 body blocks as Markdown.
     const blocks = await notionReq(nt, "GET", `/blocks/${id}/children?page_size=100`);
