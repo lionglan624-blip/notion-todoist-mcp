@@ -447,10 +447,13 @@ export const TOOLS = [
   // ── Notion: lower-frequency ───────────────
   {
     name: "n_get_page",
-    description: "Get a Notion page by ID (all properties).",
+    description: "Get a Notion page by ID (all properties). format:\"markdown\" reads properties + body (first 100 blocks) in ONE call as Markdown — prefer it over n_get_page + n_get_blocks when you need the whole page.",
     inputSchema: {
       type: "object",
-      properties: { page_id: { type: "string" } },
+      properties: {
+        page_id: { type: "string" },
+        format: { type: "string", enum: ["json", "markdown"], description: "json (default): raw properties. markdown: title, compact properties and body as one Markdown string." },
+      },
       required: ["page_id"],
     },
   },
@@ -482,7 +485,8 @@ export const TOOLS = [
     name: "n_search",
     description:
       "Search Notion workspace. Default path uses Notion's /search API (title-only — body/property text is NOT indexed). " +
-      "search_body:true enables body-text scan: fans out up to max_scan accessible pages (default 50, max 100), fetches each page's blocks, and filters by substring match against title+body. " +
+      "search_body:true enables body-text scan: fans out up to max_scan accessible pages (default 50, max 100), fetches each page's blocks, and filters by substring match against title + property values (e.g. rich_text like 内容) + body. Each hit returns matched_in (title / property:<name> / body), a snippet around the match, and path (ancestor DB/page titles, e.g. \"ライフログ / State\") when resolvable. " +
+      "For DB rows whose text lives in a known property, n_query with a rich_text contains filter is cheaper and not scan-bounded. " +
       "Each page is matched against its FIRST 100 blocks only — a term that appears only deeper in a long page is missed. Scans pages only (`type` is ignored on this path); max_scan is also capped by the subrequest budget. Expensive; use with a non-empty query. " +
       "query is optional for the default path — omit (or pass empty string) with type:\"database\" to list all databases the integration can access, " +
       "or with type:\"page\" to list all accessible top-level pages (useful for finding a parent_page_id before n_create_database). " +
@@ -490,7 +494,7 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Substring to match. For default path: title only. For search_body:true: title + body text." },
+        query: { type: "string", description: "Substring to match. For default path: title only. For search_body:true: title + property values + body text." },
         type: { type: "string", enum: ["page", "database"] },
         page_size: { type: "number", default: 10 },
         include_properties: { type: "boolean", description: "Include compact properties for page results (default false)" },

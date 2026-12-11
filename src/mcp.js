@@ -2,7 +2,7 @@ import { evalDate, resolveFilterDates, safeMath, sleep, normalizeId, extractNum,
 import {
   notionReq, compactProps, appendBlocksChunked, mdToBlocks,
   resolvePropDates, normalizeProperties, NOTION_CHILDREN_BATCH,
-  mkRichText, RICH_TEXT_BLOCK_TYPES,
+  mkRichText, RICH_TEXT_BLOCK_TYPES, propsToLines, blocksToMarkdown,
 } from "./notion.js";
 import {
   TASK_COMPACT_DEFAULTS, compactTask, buildSectionMap, compactSection,
@@ -239,8 +239,29 @@ const TOOL_HANDLERS = {
   },
 
   n_get_page: async (args, { nt }) => {
-    const p = await notionReq(nt, "GET", `/pages/${normalizeId(args.page_id)}`);
-    return { id: p.id, url: p.url, created_time: p.created_time, last_edited_time: p.last_edited_time, properties: p.properties };
+    const id = normalizeId(args.page_id);
+    const p = await notionReq(nt, "GET", `/pages/${id}`);
+    if (args.format !== "markdown") {
+      return { id: p.id, url: p.url, created_time: p.created_time, last_edited_time: p.last_edited_time, properties: p.properties };
+    }
+    // One-shot read: compact properties + first 100 body blocks as Markdown.
+    const blocks = await notionReq(nt, "GET", `/blocks/${id}/children?page_size=100`);
+    const compact = compactProps(p.properties);
+    const titleKey = Object.keys(p.properties).find(k => p.properties[k]?.type === "title");
+    const title = titleKey ? compact[titleKey] : "";
+    if (titleKey) delete compact[titleKey];
+    const md = [
+      `# ${title || "(untitled)"}`,
+      ...propsToLines(compact).map(l => `- ${l}`),
+      "",
+      "---",
+      "",
+      blocksToMarkdown(blocks.results),
+    ].join("\n");
+    return {
+      id: p.id, url: p.url, last_edited_time: p.last_edited_time, markdown: md,
+      ...(blocks.has_more && { body_has_more: true, next_cursor: blocks.next_cursor, note: "body truncated at 100 blocks — continue with n_get_blocks start_cursor" }),
+    };
   },
 
   n_get_blocks: async (args, { nt }) => {
@@ -491,7 +512,8 @@ const TOOL_HANDLERS = {
         // search itself exceeded the free-tier cap of 50, and the resulting
         // "Too many subrequests" was swallowed as a false "no match".
         const budget = Math.max(1, Number(env.SUBREQUEST_BUDGET) || 50);
-        const maxScan = Math.min(Math.max(1, args.max_scan ?? 50), 100, budget - 3);
+        // -4: 1 page list + 1 database list (for result paths) + retry headroom.
+        const maxScan = Math.min(Math.max(1, args.max_scan ?? 50), 100, budget - 4);
         const listBody = { query: "", page_size: maxScan, filter: { value: "page", property: "object" } };
         const listed = await notionReq(nt, "POST", "/search", listBody);
 
@@ -507,8 +529,24 @@ const TOOL_HANDLERS = {
               return "";
             }).join("\n");
             const title = r.title?.map(t => t.plain_text).join("") || extractPageTitle(r.properties) || "";
-            const combined = (title + "\n" + bodyText).toLowerCase();
-            return combined.includes(needle) ? { r, title, snippet: bodyText.slice(0, 240) } : null;
+            // Match order: title → non-title properties (e.g. 内容) → body.
+            // Snippet is a window around the first hit, not the body's head.
+            const window = (s) => {
+              const i = s.toLowerCase().indexOf(needle);
+              if (i < 0) return null;
+              const from = Math.max(0, i - 80), to = Math.min(s.length, i + needle.length + 80);
+              return (from > 0 ? "…" : "") + s.slice(from, to).replace(/\s*\n\s*/g, " ") + (to < s.length ? "…" : "");
+            };
+            if (title.toLowerCase().includes(needle)) return { r, title, matched_in: "title", snippet: window(bodyText) ?? bodyText.slice(0, 160) };
+            const compact = r.properties ? compactProps(r.properties) : {};
+            for (const [k, v] of Object.entries(compact)) {
+              if (r.properties[k]?.type === "title" || v === null || typeof v === "boolean") continue;
+              const s = Array.isArray(v) ? v.join(", ") : String(v);
+              const w = window(s);
+              if (w) return { r, title, matched_in: `property:${k}`, snippet: w };
+            }
+            const w = window(bodyText);
+            return w ? { r, title, matched_in: "body", snippet: w } : null;
           } catch {
             // Surface as a count instead of silently treating an unreadable
             // page as a non-match (a swallowed error is a wrong answer here).
@@ -525,16 +563,41 @@ const TOOL_HANDLERS = {
           for (const m of batchResults) if (m) hits.push(m);
         }
 
+        // Ancestor path ("Lifelog / State") from objects we already hold plus
+        // one database-list call — no per-hit parent walk (subrequest budget).
+        const titleOf = (o) => o.title?.map(t => t.plain_text).join("") || extractPageTitle(o.properties) || "(untitled)";
+        const nodes = new Map(listed.results.map(o => [o.id, { title: titleOf(o), parent: o.parent }]));
+        if (hits.length > 0) {
+          try {
+            const dbs = await notionReq(nt, "POST", "/search", { page_size: 100, filter: { value: "database", property: "object" } });
+            for (const d of dbs.results) nodes.set(d.id, { title: titleOf(d), parent: d.parent });
+          } catch { /* path is best-effort; hits are still valid */ }
+        }
+        const pathOf = (parent) => {
+          const names = [];
+          for (let depth = 0; parent && depth < 5; depth++) {
+            const pid = parent.database_id ?? parent.page_id;
+            const node = pid && nodes.get(pid);
+            if (!node) break;
+            names.unshift(node.title);
+            parent = node.parent;
+          }
+          return names.length ? names.join(" / ") : null;
+        };
+
         return {
           scanned: listed.results.length,
           scan_has_more: listed.has_more,
           ...(scanErrors > 0 && { scan_errors: scanErrors, scan_errors_note: "some pages could not be read and were not matched" }),
           match_count: hits.length,
-          results: hits.slice(0, pageSize).map(({ r, title, snippet }) => {
+          results: hits.slice(0, pageSize).map(({ r, title, matched_in, snippet }) => {
+            const path = pathOf(r.parent);
             const row = {
               id: r.id, type: r.object, url: r.url,
               title: title || "(untitled)",
+              ...(path && { path }),
               last_edited_time: r.last_edited_time,
+              matched_in,
               snippet,
             };
             if (args.include_properties && r.properties) {

@@ -79,6 +79,43 @@ export function compactProps(properties) {
 }
 
 
+// Flatten compact property values into "key: value" lines (null/empty skipped).
+// Shared by n_search's property match and n_get_page's markdown output.
+export function propsToLines(compact) {
+  const lines = [];
+  for (const [k, v] of Object.entries(compact)) {
+    if (v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) continue;
+    lines.push(`${k}: ${Array.isArray(v) ? v.join(", ") : v}`);
+  }
+  return lines;
+}
+
+// Notion blocks → Markdown (one level; nested children are not fetched).
+export function blocksToMarkdown(blocks) {
+  const text = (rt) => typeof rt === "string" ? rt : (rt || []).map(t => t.plain_text).join("");
+  let num = 0;
+  return blocks.map(b => {
+    const c = b[b.type];
+    const t = c?.rich_text ? text(c.rich_text) : (c?.title ? text(c.title) : "");
+    num = b.type === "numbered_list_item" ? num + 1 : 0;
+    switch (b.type) {
+      case "heading_1": return `# ${t}`;
+      case "heading_2": return `## ${t}`;
+      case "heading_3": return `### ${t}`;
+      case "bulleted_list_item": return `- ${t}`;
+      case "numbered_list_item": return `${num}. ${t}`;
+      case "to_do": return `- [${c.checked ? "x" : " "}] ${t}`;
+      case "quote": return `> ${t}`;
+      case "callout": return `> ${t}`;
+      case "code": return "```" + (c.language || "") + "\n" + t + "\n```";
+      case "divider": return "---";
+      case "child_page": return `[page] ${t}`;
+      case "child_database": return `[database] ${t}`;
+      default: return t || null;
+    }
+  }).filter(s => s !== null && s !== "").join("\n");
+}
+
 // ─────────────────────────────────────────────
 // Markdown → Notion blocks converter
 // Supports: h1-h3, bullet, numbered, quote,
